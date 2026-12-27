@@ -4,6 +4,7 @@
 #include <iostream>
 #include <memory>
 #include <netinet/in.h>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -19,16 +20,21 @@ DGUID GAMEGUID = {/* 87EEDE80-0ED4-11D2-BA96-006008904776 */
                   0x87eede80, 0xed4, 0x11d2, {0xba, 0x96, 0x0, 0x60, 0x8, 0x90, 0x47, 0x76}};
 // clang-format on
 
-#define THROW_DYNLOADEXCEPTION(num)                                                                                    \
+#define THROW_DYNLOADEXCEPTION(err_desc)                                                                               \
     {                                                                                                                  \
-        LOG_FATAL << "dlerror: " << dlerror();                                                                         \
-        throw num;                                                                                                     \
+        std::string dyn_error = std::string(err_desc) + ": " + std::string(dlerror());                                 \
+        LOG_FATAL << dyn_error;                                                                                        \
+        throw std::runtime_error(dyn_error);                                                                           \
     }
 
-#define SHELLMESSAGEPTR typedef unsigned long (Backend::*ShellMessagePtr)(std::string & msg)
-#define PROCESSPACKETPTR                                                                                               \
-    typedef unsigned long (Backend::*ProcessPacketPtr)(std::vector<unsigned char> & data, unsigned char src_addr[4],   \
-                                                       unsigned short src_port)
+std::string createserver_errors[] = {
+    "CreateServer OK",
+    "Server has already been instanced",
+    "Different server version",
+    "Server initialization error",
+    "Server couldn't load de_msg.dll",
+    "Unknown server error",
+};
 
 // Server callbacks
 class Backend::Callbacks_ : public ServerAppHandler
@@ -48,7 +54,7 @@ class Backend::Callbacks_ : public ServerAppHandler
     DRESULT ShellMessageFn(char *pInfo)
     {
         if (pInfo == 0)
-            throw 1;
+            return LT_ERROR;
 
         queue_.push(Event::MakeShell(std::string(pInfo)));
 
@@ -58,7 +64,7 @@ class Backend::Callbacks_ : public ServerAppHandler
     DRESULT ConsoleOutputFn(char *pMsg)
     {
         if (pMsg == 0)
-            throw 2;
+            return LT_ERROR;
 
         LOG_INFO << "server.dll: " << pMsg;
 
@@ -68,15 +74,15 @@ class Backend::Callbacks_ : public ServerAppHandler
     DRESULT OutOfMemory()
     {
         LOG_FATAL << "server.dll: Memory exhausted, exiting immediately!";
-        exit(ENOMEM);
+        exit(ENOMEM); // Exception handling would use more memory, just drop everything
 
-        return LT_OK;
+        return LT_ERROR;
     }
 
     DRESULT ProcessPacket(char *pData, DDWORD dataLen, DBYTE senderAddr[4], D_WORD senderPort)
     {
         if (pData == 0)
-            throw 4;
+            return LT_ERROR;
 
         // Copy packet contents to vector
         std::vector<unsigned char> vec;
@@ -121,7 +127,7 @@ class Backend::Impl_
         server_dll_ = dlopen("./server.dll", RTLD_LAZY);
         if (server_dll_ == 0)
         {
-            THROW_DYNLOADEXCEPTION(1);
+            THROW_DYNLOADEXCEPTION("dlopen(server.dll)");
         }
 
         LOG_DEBUG << "server.dll at " << server_dll_;
@@ -129,23 +135,27 @@ class Backend::Impl_
         CreateServer_ = (CreateServerFn)(dlsym(server_dll_, "CreateServer"));
         if (CreateServer_ == 0)
         {
-            THROW_DYNLOADEXCEPTION(2);
+            THROW_DYNLOADEXCEPTION("dlsym(CreateServer)");
         }
-        //  int refs = 0;
+
         DeleteServer_ = (DeleteServerFn)(dlsym(server_dll_, "DeleteServer"));
         if (DeleteServer_ == 0)
         {
-            THROW_DYNLOADEXCEPTION(3);
+            THROW_DYNLOADEXCEPTION("dlsym(DeleteServer)");
         }
 
         // Create the server instance
-
         SI_CREATESTATUS status = CreateServer_(SI_VERSION, GAMEGUID, &server_mgr_);
-        if (status != 0)
+        if (status != SI_OK)
         {
-            LOG_ERROR << "Couldn't create server";
-            throw 4;
+            if (dlclose(server_dll_) != 0)
+            {
+                THROW_DYNLOADEXCEPTION("dlclose(server.dll)");
+            }
+            throw std::runtime_error(
+                createserver_errors[status > SI_CANTLOADRESOURCEMODULE ? SI_CANTLOADRESOURCEMODULE + 1 : status]);
         }
+
         LOG_DEBUG << "server_mgr_ at " << server_mgr_;
     };
 
@@ -155,34 +165,46 @@ class Backend::Impl_
         DeleteServer_();
         server_mgr_ = 0;
 
-        int refs = 0;
+        int status = 0;
         if (server_dll_ != 0)
-            refs = dlclose(server_dll_);
-        if (refs != 0)
+            status = dlclose(server_dll_);
+        if (status != 0)
         {
-            LOG_DEBUG << refs << " references to server.dll left in memory!";
+            THROW_DYNLOADEXCEPTION("dlclose(server.dll)");
         }
     };
 
-    ServerInterface *GetServerManager()
+    ServerInterface &GetServerManager()
     {
         if (server_mgr_ == 0)
-            throw 1; // Server not initialized!
+        {
+            const std::string err = "Server manager not initialized";
+            LOG_FATAL << err;
+            throw std::runtime_error(err);
+        }
 
-        return server_mgr_;
+        return *server_mgr_;
     };
 };
 
 Backend::Backend(EventQueue &queue)
 {
     // Create server implementation
-    p_impl_ = new Impl_();
+    try
+    {
+        p_impl_ = new Impl_();
+    }
+    catch (const std::exception &e)
+    {
+        LOG_FATAL << "Exception in server init: " << e.what();
+        throw std::runtime_error("Failed to init backend");
+    }
 
     // Create callbacks
     server_cb_ = new Callbacks_(queue);
 
     // Set callbacks
-    p_impl_->GetServerManager()->SetAppHandler(server_cb_);
+    p_impl_->GetServerManager().SetAppHandler(server_cb_);
 }
 
 Backend::~Backend()
@@ -197,7 +219,7 @@ Backend::~Backend()
 void Backend::SetGameVar(const std::string key, std::string value)
 {
     std::string command = "\"+" + key + "\" \"" + value + "\"";
-    p_impl_->GetServerManager()->RunConsoleString((char *)command.c_str());
+    p_impl_->GetServerManager().RunConsoleString((char *)command.c_str());
 }
 
 void Backend::SetGameVar(const std::string key, float value)
@@ -223,10 +245,10 @@ std::string Backend::GetGameVar(const std::string key, std::string init_value)
     strncpy(raw_value, value.c_str(), MAX_STRING_SIZE - 1);
 
     // LOG_DEBUG << "server.dll::GetConsoleVar(\"" << key << "\", \"" << value << "\");";
-    if (p_impl_->GetServerManager()->GetConsoleVar((char *)raw_key, &var_handle, raw_value) == 0)
+    if (p_impl_->GetServerManager().GetConsoleVar((char *)raw_key, &var_handle, raw_value) == 0)
     {
         // LOG_DEBUG << "server.dll::GetVarValueString(" << value << ", " << STRINGIZE(MAX_STRING_SIZE) << ");";
-        if (p_impl_->GetServerManager()->GetVarValueString(var_handle, raw_value, MAX_STRING_SIZE) == 0)
+        if (p_impl_->GetServerManager().GetVarValueString(var_handle, raw_value, MAX_STRING_SIZE) == 0)
         {
             value = raw_value;
         }
@@ -240,7 +262,7 @@ std::string Backend::GetGameVar(const std::string key, std::string init_value)
         SetGameVar(key, value);
     }
 
-    LOG_DEBUG << key << " = " << value;
+    LOG_DEBUG << "GetGameVar: " + key + " = " + value;
     return value;
 }
 
@@ -270,113 +292,113 @@ float Backend::GetGameVar(const std::string key, float init_value)
 
 unsigned long Backend::LoadConfigFile(std::string config_path)
 {
-    return p_impl_->GetServerManager()->LoadConfigFile((char *)(config_path.c_str()));
+    return p_impl_->GetServerManager().LoadConfigFile((char *)(config_path.c_str()));
 }
 
 unsigned long Backend::SaveConfigFile(std::string config_path)
 {
-    return p_impl_->GetServerManager()->SaveConfigFile((char *)(config_path.c_str()));
+    return p_impl_->GetServerManager().SaveConfigFile((char *)(config_path.c_str()));
 }
 
 char Backend::InitNetworking(void)
 {
-    return p_impl_->GetServerManager()->InitNetworking(NULL, 0);
+    return p_impl_->GetServerManager().InitNetworking(NULL, 0);
 }
 
 /*
 
 unsigned long Backend::SendToServerShell(char *pInfo)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::AddResources(char **pResources, DDWORD nResources)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 struct FileEntry_t* Backend::GetFileList(char *pDirName)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 void Backend::FreeFileList(struct FileEntry_t *pList)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::StartWorld(StartGameRequest *pRequest)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 int	 Backend::GetNumClients()
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::GetClientName(int index, char *pName, int maxChars)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::GetClientInfo(int index, ClientInfo* pInfo)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::BootClient(DDWORD dwClientID)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 int Backend::GetErrorCode()
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 void Backend::GetErrorString(char *pString, int maxLen)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::Update(long flags)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::GetServiceList(NetService *&pListHead)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::FreeServiceList(NetService *pListHead)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::SelectService(HNETSERVICE hNetService)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::UpdateSessionName(const char* sName)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::HostGame(NetHost* pHostInfo)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 char Backend::GetTcpIpAddress(char* sAddress, DDWORD dwBufferSize, unsigned short &hostPort)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 
 unsigned long Backend::SendTo(const void *pData, DDWORD len, const char *sAddr, DDWORD port)
 {
-    return p_impl_->GetServerManager()->
+    return p_impl_->GetServerManager().
 }
 */

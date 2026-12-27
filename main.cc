@@ -1,6 +1,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <unistd.h>
 
 #include "Frontend.h"
@@ -16,11 +17,11 @@ void usage(std::string progname)
     std::clog << "\t-v\t\tPrint the version and quit" << std::endl;
 }
 
-Frontend *g_frontend = 0;
+Frontend *g_frontend = NULL;
 
 void handle_sigint(int sig)
 {
-    if (g_frontend)
+    if (g_frontend != NULL)
     {
         LOG_INFO << "Ctrl+C caught. Stopping the server.";
         g_frontend->Stop();
@@ -54,12 +55,30 @@ int main(int argc, char *argv[])
     if (only_print_version)
         return 0;
 
-    Frontend frontend(config_path);
+    try
+    {
+        g_frontend = new Frontend(config_path);
+    }
+    catch (const std::exception &e)
+    {
+        LOG_FATAL << "Exception in Frontend constructor: " << e.what();
+        return 1;
+    }
 
-    g_frontend = &frontend;
     std::signal(SIGINT, handle_sigint);
 
-    frontend.Loop();
+    try
+    {
+        g_frontend->Loop();
+    }
+    catch (const std::exception &e)
+    {
+        LOG_FATAL << "Exception in Frontend loop: " << e.what();
+        return 1;
+    }
+    
+    delete g_frontend;
+    g_frontend = NULL;
 
     return 0;
 }

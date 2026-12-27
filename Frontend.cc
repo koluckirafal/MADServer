@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 #include <unistd.h>
 
 #include "Backend.h"
@@ -14,7 +15,8 @@
 #include "Frontend.h"
 #include "Logger.h"
 
-Frontend::Frontend(std::string config_path) : server_(queue_)
+Frontend::Frontend(std::string config_path)
+try : server_(queue_)
 {
     config_path_ = config_path;
 
@@ -23,9 +25,6 @@ Frontend::Frontend(std::string config_path) : server_(queue_)
         LOG_ERROR << "Couldn't find any REZ files!";
         exit(1);
     }
-
-    // server_ = Backend();
-    // game_vars_ = GameVariables();
 
     // START INIT
 
@@ -86,6 +85,12 @@ Frontend::Frontend(std::string config_path) : server_(queue_)
     // dlg.SetConfigFilename(configFile);
 
     continue_loop_ = true;
+}
+catch (const std::exception &e)
+{
+    // Handle the exception
+    LOG_FATAL << "Exception in frontend init: " << e.what();
+    throw std::runtime_error("Failed to initialize frontend");
 }
 
 Frontend::~Frontend()
