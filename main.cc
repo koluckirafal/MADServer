@@ -19,7 +19,7 @@ void usage(std::string progname)
 
 Frontend *g_frontend = NULL;
 
-void handle_sigint(int sig)
+extern "C" void handle_sigint(int sig)
 {
     if (g_frontend != NULL)
     {
@@ -77,6 +77,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     
+    std::signal(SIGINT, SIG_DFL);
     delete g_frontend;
     g_frontend = NULL;
 

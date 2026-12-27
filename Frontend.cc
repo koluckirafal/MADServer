@@ -142,4 +142,7 @@ int Frontend::Loop()
 void Frontend::Stop()
 {
     continue_loop_ = false;
+    Event ev;
+    ev.type = Event::NONE;
+    queue_.push(ev);
 }
