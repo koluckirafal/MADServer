@@ -300,13 +300,11 @@ unsigned long Backend::SaveConfigFile(std::string config_path)
     return p_impl_->GetServerManager().SaveConfigFile((char *)(config_path.c_str()));
 }
 
-char Backend::InitNetworking(void)
+bool Backend::InitNetworking(void)
 {
-    return p_impl_->GetServerManager().InitNetworking(NULL, 0);
+    return p_impl_->GetServerManager().InitNetworking(NULL, 0) != DFALSE;
 }
-
 /*
-
 unsigned long Backend::SendToServerShell(char *pInfo)
 {
     return p_impl_->GetServerManager().
@@ -317,26 +315,48 @@ char Backend::AddResources(char **pResources, DDWORD nResources)
     return p_impl_->GetServerManager().
 }
 
-struct FileEntry_t* Backend::GetFileList(char *pDirName)
+// TODO(Frontend): use this function to get all files with .dat extension (names w/o ext == level name)
+std::vector<FileEntry> Backend::GetFileList(std::string dir_name)
 {
-    return p_impl_->GetServerManager().
-}
+    std::vector<FileEntry> files;
+    struct FileEntry_t* list_head = p_impl_->GetServerManager().GetFileList((char *)(dir_name.c_str()));
+    if (list_head == NULL)
+    {
+        return files;
+    }
+    
+    FileEntry* list_cursor = list_head;
 
-void Backend::FreeFileList(struct FileEntry_t *pList)
-{
-    return p_impl_->GetServerManager().
+    // Iterate over list and copy entries to vector
+    do
+    {
+        FileEntry entry;
+        entry.type = list_cursor->m_Type;
+        entry.base_filename = std::string(list_cursor->m_pBaseFilename);
+        entry.full_filename = std::string(list_cursor->m_pFullFilename);
+
+        list_cursor = list_cursor->m_pNext;
+    }
+    while (list_cursor != NULL);
+    
+    if (p_impl_->GetServerManager().FreeFileList(list_head) != 0)
+    {
+        // TODO: FreeFileList exception: couldn't free file list from server.dll
+    }
+    
+    return files;
 }
 
 char Backend::StartWorld(StartGameRequest *pRequest)
 {
     return p_impl_->GetServerManager().
 }
-
-int	 Backend::GetNumClients()
+*/
+int Backend::GetNumClients()
 {
-    return p_impl_->GetServerManager().
+    return p_impl_->GetServerManager().GetNumClients();
 }
-
+/*
 char Backend::GetClientName(int index, char *pName, int maxChars)
 {
     return p_impl_->GetServerManager().
@@ -346,50 +366,83 @@ char Backend::GetClientInfo(int index, ClientInfo* pInfo)
 {
     return p_impl_->GetServerManager().
 }
-
-char Backend::BootClient(DDWORD dwClientID)
+*/
+bool Backend::BootClient(unsigned long client_id)
 {
-    return p_impl_->GetServerManager().
+    return p_impl_->GetServerManager().BootClient((DDWORD)client_id) != DFALSE;
 }
 
 int Backend::GetErrorCode()
 {
-    return p_impl_->GetServerManager().
+    return p_impl_->GetServerManager().GetErrorCode();
 }
 
-void Backend::GetErrorString(char *pString, int maxLen)
+std::string Backend::GetErrorString()
 {
-    return p_impl_->GetServerManager().
+    std::vector<char> buffer(1024, '\0');
+    // TODO: enforce vector size no larger than INT_MAX;
+    
+    p_impl_->GetServerManager().GetErrorString(&buffer[0], buffer.size());
+    
+    return std::string(&buffer[0]);
 }
 
-char Backend::Update(long flags)
+bool Backend::Update(bool non_active)
 {
-    return p_impl_->GetServerManager().
+    long flags = 0;
+    flags |= (non_active ? UPDATEFLAG_NONACTIVE : 0);
+    return p_impl_->GetServerManager().Update(flags) != DFALSE;
 }
 
-char Backend::GetServiceList(NetService *&pListHead)
+/*
+std::vector<NetworkService> Backend::GetServiceList()
 {
-    return p_impl_->GetServerManager().
+    std::vector<NetworkService> net_services;
+    NetService *list_cursor, *list_head = NULL;
+
+    if (p_impl_->GetServerManager().GetServiceList(list_head) == false)
+    {
+        return net_services;
+    }
+    if (list_head == NULL)
+    {
+        // TODO: GetServiceList exception: returned true, yet pointer not filled?
+        return net_services;
+    }
+    
+    // Iterate over list and copy entries to vector
+    for (list_cursor = list_head; list_cursor != NULL; list_cursor = list_cursor->m_pNext)
+    {
+        NetService* service_ptr = list_cursor;
+        
+        NetworkService service;
+        service.name = std::string(service_ptr->m_sName);
+        service.handle = service_ptr->m_handle;
+        service.flags = service_ptr->m_dwFlags;
+        service.guid = service_ptr->m_guidService;
+    }
+    
+    if (p_impl_->GetServerManager().FreeServiceList(pListHead) != 0)
+    {
+        // TODO: FreeServiceList exception: couldn't free service list from server.dll
+    }
+    
+    return net_services;
 }
 
-char Backend::FreeServiceList(NetService *pListHead)
+bool Backend::SelectService(NetworkServiceHandle service_handle)
 {
-    return p_impl_->GetServerManager().
+    return p_impl_->GetServerManager().SelectService((HNETSERVICE)service_handle) != DFALSE;
 }
-
-char Backend::SelectService(HNETSERVICE hNetService)
+*/
+bool Backend::UpdateSessionName(const std::string name)
 {
-    return p_impl_->GetServerManager().
+    return p_impl_->GetServerManager().UpdateSessionName((const char *)(name.c_str())) != DFALSE;
 }
-
-char Backend::UpdateSessionName(const char* sName)
-{
-    return p_impl_->GetServerManager().
-}
-
+/*
 char Backend::HostGame(NetHost* pHostInfo)
 {
-    return p_impl_->GetServerManager().
+    return p_impl_->GetServerManager().HostGame(pHostInfo !=) != DFALSE;
 }
 
 char Backend::GetTcpIpAddress(char* sAddress, DDWORD dwBufferSize, unsigned short &hostPort)

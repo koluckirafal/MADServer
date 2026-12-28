@@ -26,7 +26,7 @@ class Backend
     float GetGameVar(const std::string key, float init_value);
     unsigned long LoadConfigFile(std::string config_path);
     unsigned long SaveConfigFile(std::string config_path);
-    char InitNetworking(void);
+    bool InitNetworking(void);
     /*
     --unsigned long RunConsoleString(char *pStr);   // internal?
     --unsigned long GetConsoleVar(char *pName, HCONSOLEVAR *hVar, char *pDefaultVal);
@@ -37,17 +37,22 @@ class Backend
     struct FileEntry_t* GetFileList(char *pDirName);
     void FreeFileList(struct FileEntry_t *pList);
     char StartWorld(StartGameRequest *pRequest);
+    */
     int	 GetNumClients();
+    /*
     char GetClientName(int index, char *pName, int maxChars);
     char GetClientInfo(int index, ClientInfo* pInfo);
-    char BootClient(DDWORD dwClientID);
+    */
+    bool BootClient(unsigned long client_id);
     int GetErrorCode();
-    void GetErrorString(char *pString, int maxLen);
-    char Update(long flags);
-    char GetServiceList(NetService *&pListHead);
-    char FreeServiceList(NetService *pListHead);
-    char SelectService(HNETSERVICE hNetService);
-    char UpdateSessionName(const char* sName);
+    std::string GetErrorString();
+    bool Update(bool non_active);
+    /*
+    std::vector<NetworkService> Backend::GetServiceList();
+    bool Backend::SelectService(NetworkServiceHandle service_handle);
+    */
+    bool UpdateSessionName(const std::string name);
+    /*
     char HostGame(NetHost* pHostInfo);
     char GetTcpIpAddress(char* sAddress, DDWORD dwBufferSize, unsigned short &hostPort);
     unsigned long SendTo(const void *pData, DDWORD len, const char *sAddr, DDWORD port);
